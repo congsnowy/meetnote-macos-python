@@ -1,0 +1,17 @@
+PySide6>=6.6
+funasr>=1.0
+modelscope
+# modelscope 运行时依赖（pip 未声明完整）
+addict
+datasets<4
+pillow
+simplejson
+sortedcontainers
+torch
+torchaudio
+sounddevice>=0.5
+soundfile>=0.12
+numpy>=1.24
+scipy>=1.10
+pydub>=0.25
+pypinyin>=0.50
