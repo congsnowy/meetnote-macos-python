@@ -114,7 +114,7 @@ class ModelLoader(QThread):
                 disable_update=True,
                 device="cpu",
             )
-            logger.info("ct-punc 加载完成: %.1fs", time.time() - t0)
+            logger.info("%s 加载完成: %.1fs", punc_id, time.time() - t0)
             self.model_ready.emit("punc", self.punc_model)
         except Exception as error:
             logger.error("ct-punc 加载失败: %s", error, exc_info=True)
