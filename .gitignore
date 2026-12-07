@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 .DS_Store
 logs/
+.venv/
+config/config.json
+dist/
+build/

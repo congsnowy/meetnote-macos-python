@@ -53,7 +53,7 @@ print(f"已保存: {save_path} ({os.path.getsize(save_path)} bytes)")
 print("\n加载模型中…")
 sys.path.insert(0, os.path.dirname(__file__))
 from funasr import AutoModel
-from app.transcribe import transcribe_audio, apply_punctuation, clean_asr_text
+from app.transcribe import transcribe_audio, apply_punctuation
 
 vad = AutoModel(model="fsmn-vad", model_dir=model_dir, disable_update=True)
 asr = AutoModel(
@@ -64,8 +64,8 @@ asr = AutoModel(
 punc = AutoModel(model="ct-punc", model_dir=model_dir, disable_update=True)
 
 print("识别中…")
-_, full = transcribe_audio(asr, vad, audio, hotwords="")
-text = apply_punctuation(punc, clean_asr_text(full))
+results = transcribe_audio(asr, vad, audio, hotwords="")
+text = apply_punctuation(punc, "".join(item[0] for item in results))
 print(f"\n识别结果: [{text}]")
 if text:
     print("成功！")

@@ -42,6 +42,6 @@ for wav in sorted(wav_files):
         from scipy import signal
         audio = signal.resample_poly(audio, 16000, sr).astype("float32")
     print(f"\n文件: {name} ({size} bytes)")
-    _, full = transcribe_audio(asr, vad, audio, hotwords="")
-    text = apply_punctuation(punc, clean_asr_text(full))
+    results = transcribe_audio(asr, vad, audio, hotwords="")
+    text = apply_punctuation(punc, "".join(item[0] for item in results))
     print(f"识别结果: [{text}]")

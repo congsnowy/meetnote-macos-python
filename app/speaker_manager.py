@@ -1,9 +1,23 @@
-"""说话人管理器 — 声纹识别 (CAM++)"""
+"""说话人管理器 — 声纹识别 (CAM++)。
+
+- 首次检测即分配新标签；同人阈 0.66，新人阈 0.36，中间灰色地带做非线性软更新；
+- CAM++ 按需加载，加载失败降级为单一说话人；
+- 模型调用与 ASR 共用 MODEL_LOCK，避免多线程同时进 pipeline；
+- 显示名（Speaker0 → 张三）由调用方持久化，管理器只负责持有。
+"""
 
 import os
+import threading
+
 import numpy as np
 from scipy import signal
 from pathlib import Path
+
+from . import paths
+from .logger import logger
+from .transcribe import MODEL_LOCK
+
+MIN_EMBED_SECONDS = 0.5
 
 
 def _pre_denoise_audio(audio_data, sr=16000):
@@ -13,7 +27,7 @@ def _pre_denoise_audio(audio_data, sr=16000):
 
     audio = np.asarray(audio_data, dtype=np.float32).copy()
 
-    # 高通滤波：去除 80Hz 以下低频噪声（向量化 biquad，scipy 为硬依赖）
+    # 高通滤波：去除 80Hz 以下低频噪声
     sos = signal.butter(4, 80, btype='highpass', fs=sr, output='sos')
     audio = signal.sosfiltfilt(sos, audio)
 
@@ -32,22 +46,16 @@ def _pre_denoise_audio(audio_data, sr=16000):
 
 
 class SpeakerManager:
-    """说话人管理器 — 使用 CAM++ 声纹模型做说话人识别与追踪。
-
-    设计：
-    - 首次检测即分配新标签，无宽限期
-    - 统一静态阈值：>0.66 同人，<0.36 新人，中间灰色地带非线性软更新
-    - CAM++ 按需加载，加载失败降级为单一说话人
-    """
+    """说话人管理器 — 使用 CAM++ 声纹模型做说话人识别与追踪。"""
 
     SAME_THRESHOLD = 0.66
     NEW_THRESHOLD = 0.36
 
     def __init__(self, model_dir=None):
         self._pipeline = None
-        self._model_dir = model_dir or os.path.join(
-            os.path.dirname(os.path.dirname(__file__)), "models"
-        )
+        self._model_dir = model_dir or paths.models_dir()
+        # 档案/命名会被识别线程、文件线程与界面并发访问，统一用这把锁保护
+        self._lock = threading.RLock()
 
         # 说话人档案
         self.profiles = []
@@ -58,9 +66,6 @@ class SpeakerManager:
         # 候选新人暂存
         self._pending_new = None
 
-        # 音频累计时长（供外部质量评估扩展）
-        self._total_audio_seconds = 0
-
     @property
     def current_label(self):
         return self._current_label
@@ -69,53 +74,48 @@ class SpeakerManager:
     def current_label(self, value):
         self._current_label = value
 
-    @property
-    def total_audio_seconds(self):
-        return self._total_audio_seconds
-
-    def add_audio_duration(self, seconds: float):
-        self._total_audio_seconds += seconds
-
     # ----- 模型加载（按需，调用 detect_speaker 前必须调用）-----
 
     def ensure_model(self):
-        """按需加载 CAM++ 声纹模型。
-        可重入，调用多次安全。加载失败则 self._pipeline 保持 None（降级模式）。
-        """
+        """按需加载 CAM++ 声纹模型；可重入，失败则保持降级模式。"""
         if self._pipeline is not None:
             return True
-        try:
-            from modelscope.pipelines import pipeline
-            from modelscope.utils.constant import Tasks
+        with MODEL_LOCK:
+            if self._pipeline is not None:
+                return True
+            try:
+                from modelscope.pipelines import pipeline
+                from modelscope.utils.constant import Tasks
 
-            model_id = 'iic/speech_campplus_sv_zh-cn_16k-common'
+                model_id = 'iic/speech_campplus_sv_zh-cn_16k-common'
 
-            # 优先搜索项目本地缓存
-            local_path = None
-            search_dirs = [
-                Path(self._model_dir) / 'hub' / 'models' / 'iic' / 'speech_campplus_sv_zh-cn_16k-common',
-            ]
-            for p in Path(self._model_dir).rglob('speech_campplus_sv_zh-cn_16k-common'):
-                if p.is_dir() and '.___' not in str(p) and p not in search_dirs:
-                    search_dirs.insert(0, p)
+                # 优先搜索项目本地缓存（下载中断会留下不完整目录，跳过 .___）
+                search_dirs = [
+                    Path(self._model_dir) / 'hub' / 'models' / 'iic' / 'speech_campplus_sv_zh-cn_16k-common',
+                ]
+                for path in Path(self._model_dir).rglob('speech_campplus_sv_zh-cn_16k-common'):
+                    if path.is_dir() and '.___' not in str(path) and path not in search_dirs:
+                        search_dirs.insert(0, path)
 
-            for p in search_dirs:
-                if p.is_dir() and '.___' not in str(p):
-                    local_path = str(p)
-                    break
+                local_path = None
+                for path in search_dirs:
+                    if path.is_dir() and '.___' not in str(path):
+                        local_path = str(path)
+                        break
 
-            kwargs = dict(task=Tasks.speaker_verification)
-            if local_path:
-                kwargs['model'] = local_path
-            else:
-                kwargs['model'] = model_id
-                kwargs['model_revision'] = 'v1.0.0'
+                kwargs = dict(task=Tasks.speaker_verification)
+                if local_path:
+                    kwargs['model'] = local_path
+                else:
+                    kwargs['model'] = model_id
+                    kwargs['model_revision'] = 'v1.0.0'
 
-            self._pipeline = pipeline(**kwargs)
-            return True
-        except Exception:
-            self._pipeline = None
-            return False
+                self._pipeline = pipeline(**kwargs)
+                return True
+            except Exception as error:
+                logger.warning("CAM++ 加载失败（声纹降级）: %s", error)
+                self._pipeline = None
+                return False
 
     @property
     def is_available(self):
@@ -128,22 +128,24 @@ class SpeakerManager:
 
         降级模式（无 CAM++）：所有音频标记为 Speaker0。
         """
-        MIN_DURATION = int(16000 * 0.5)
-        if len(audio_data) < MIN_DURATION:
-            audio_data = np.pad(audio_data, (0, MIN_DURATION - len(audio_data)))
+        min_duration = int(16000 * MIN_EMBED_SECONDS)
+        if len(audio_data) < min_duration:
+            audio_data = np.pad(audio_data, (0, min_duration - len(audio_data)))
 
         if self._pipeline is None:
-            if not self.profiles:
-                self.profiles.append({
-                    'embedding': np.zeros(192, dtype=np.float32),
-                    'count': 1, 'label': 'Speaker0', 'quality': 0.0,
-                })
-            return 'Speaker0'
+            with self._lock:
+                if not self.profiles:
+                    self.profiles.append({
+                        'embedding': np.zeros(192, dtype=np.float32),
+                        'count': 1, 'label': 'Speaker0', 'quality': 0.0,
+                    })
+                return 'Speaker0'
 
         # CAM++ preprocess 直接接受 ndarray，无需写临时 wav
         try:
             audio_denoised = _pre_denoise_audio(audio_data, sr=16000)
-            result = self._pipeline([audio_denoised.astype(np.float32)], output_emb=True)
+            with MODEL_LOCK:
+                result = self._pipeline([audio_denoised.astype(np.float32)], output_emb=True)
         except Exception:
             return self._current_label
 
@@ -154,6 +156,12 @@ class SpeakerManager:
 
         embedding = embedding / (np.linalg.norm(embedding) + 1e-8)
 
+        # 推理由 MODEL_LOCK 串行化；档案的读改写必须自己串行，否则会互相覆盖
+        with self._lock:
+            return self._match_profile(embedding)
+
+    def _match_profile(self, embedding):
+        """把 embedding 并入/匹配已有档案（调用方必须持有 self._lock）。"""
         # 首个说话人
         if not self.profiles:
             self.profiles.append({
@@ -181,27 +189,26 @@ class SpeakerManager:
             profile['quality'] = min(1.0, profile['count'] / 30.0)
             return profile['label']
 
-        # 新人（score < 0.36）：需 1 次确认
+        # 新人（score < 0.36）：第二次出现才建档，第一次先沿用当前标签
         if best_score < self.NEW_THRESHOLD:
             if self._pending_new is None:
                 self._pending_new = {'count': 1, 'embeddings': [embedding.copy()]}
             else:
                 self._pending_new['count'] += 1
                 self._pending_new['embeddings'].append(embedding.copy())
-                if self._pending_new['count'] >= 1:
-                    emb_list = self._pending_new['embeddings']
-                    avg_emb = np.mean(emb_list, axis=0)
-                    avg_emb = avg_emb / (np.linalg.norm(avg_emb) + 1e-8)
-                    self._next_id += 1
-                    label = f'Speaker{self._next_id}'
-                    self.profiles.append({
-                        'embedding': avg_emb,
-                        'count': len(emb_list),
-                        'label': label,
-                        'quality': 0.1,
-                    })
-                    self._pending_new = None
-                    return label
+                emb_list = self._pending_new['embeddings']
+                avg_emb = np.mean(emb_list, axis=0)
+                avg_emb = avg_emb / (np.linalg.norm(avg_emb) + 1e-8)
+                self._next_id += 1
+                label = f'Speaker{self._next_id}'
+                self.profiles.append({
+                    'embedding': avg_emb,
+                    'count': len(emb_list),
+                    'label': label,
+                    'quality': 0.1,
+                })
+                self._pending_new = None
+                return label
             return self.profiles[best_idx]['label']
 
         # 灰色地带 (0.36 ~ 0.66)：非线性软更新
@@ -222,21 +229,43 @@ class SpeakerManager:
     # ----- 说话人命名 -----
 
     def set_display_name(self, label, name):
-        self._display_names[label] = name
+        with self._lock:
+            self._display_names[label] = name
 
     def get_display_name(self, label):
-        return self._display_names.get(label, label)
+        with self._lock:
+            return self._display_names.get(label, label)
+
+    @property
+    def display_names(self):
+        with self._lock:
+            return dict(self._display_names)
+
+    def set_display_names(self, names):
+        """载入持久化的显示名（Speaker0 → 张三）。"""
+        if not isinstance(names, dict):
+            return
+        cleaned = {
+            str(key): str(value) for key, value in names.items()
+            if isinstance(key, str) and isinstance(value, str) and value.strip()
+        }
+        with self._lock:
+            self._display_names = cleaned
+
+    def profile_labels(self):
+        """返回 [(label, 显示名), ...] 快照，供界面在识别线程运行时安全读取。"""
+        with self._lock:
+            return [
+                (profile["label"], self._display_names.get(profile["label"], profile["label"]))
+                for profile in self.profiles
+            ]
 
     # ----- 状态管理 -----
 
     def reset(self):
-        self.profiles.clear()
-        self._next_id = 0
-        self._current_label = 'Speaker0'
-        self._display_names.clear()
-        self._pending_new = None
-        self._total_audio_seconds = 0
-
-    def cleanup(self):
-        """预留：声纹资源释放（当前直传 ndarray，无临时文件需清理）"""
-        pass
+        with self._lock:
+            self.profiles.clear()
+            self._next_id = 0
+            self._current_label = 'Speaker0'
+            self._display_names.clear()
+            self._pending_new = None

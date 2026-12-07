@@ -137,4 +137,9 @@ QProgressBar::chunk {
     background-color: #007aff;
     border-radius: 3px;
 }
+QPushButton#btnSecondary:disabled {
+    background: rgba(229, 229, 234, 0.45);
+    color: #aeaeb2;
+    border: 1px solid rgba(199, 199, 204, 0.2);
+}
 """

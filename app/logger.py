@@ -3,7 +3,9 @@ import logging
 from logging.handlers import RotatingFileHandler
 import atexit
 
-_LOG_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs")
+from . import paths
+
+_LOG_DIR = paths.log_dir()
 _LOG_FILE = os.path.join(_LOG_DIR, "funasr.log")
 
 

@@ -1,6 +1,5 @@
 """拼音工具模块 — 关键词拼音纠错"""
 
-import re
 import threading
 
 try:
@@ -45,6 +44,7 @@ class PinyinCorrector:
         with self._lock:
             self.keywords.clear()
             self._py_cache.clear()
+            self._char_py_cache.clear()
 
     def _kw_pinyin(self, keyword: str):
         with self._lock:
@@ -123,21 +123,3 @@ class PinyinCorrector:
                 start += kw_len
 
         return text, corrections
-
-
-def text_similarity(text1, text2):
-    """计算两段文本的字符/拼音重叠度"""
-    t1 = re.sub(r'[^\u4e00-\u9fff]', '', text1)
-    t2 = re.sub(r'[^\u4e00-\u9fff]', '', text2)
-    if not t1 or not t2 or len(t1) < 2 or len(t2) < 2:
-        return 0.0
-    chars1, chars2 = set(t1), set(t2)
-    char_overlap = len(chars1 & chars2) / max(len(chars1), len(chars2))
-    if lazy_pinyin is not None:
-        py1 = lazy_pinyin(t1, style=Style.NORMAL)
-        py2 = lazy_pinyin(t2, style=Style.NORMAL)
-        py_set1, py_set2 = set(py1), set(py2)
-        py_overlap = len(py_set1 & py_set2) / max(len(py_set1), len(py_set2)) if py_set1 and py_set2 else 0
-    else:
-        py_overlap = 0
-    return max(char_overlap, py_overlap)
