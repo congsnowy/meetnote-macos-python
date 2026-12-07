@@ -19,6 +19,17 @@ from .transcribe import MODEL_LOCK
 
 MIN_EMBED_SECONDS = 0.5
 
+# 高通滤波器系数按采样率缓存：每段都重算 butter 是纯浪费
+_HIGHPASS_SOS = {}
+
+
+def _highpass_sos(sr):
+    sos = _HIGHPASS_SOS.get(sr)
+    if sos is None:
+        sos = signal.butter(4, 80, btype='highpass', fs=sr, output='sos')
+        _HIGHPASS_SOS[sr] = sos
+    return sos
+
 
 def _pre_denoise_audio(audio_data, sr=16000):
     """音频预降噪：高通滤波 + 简易谱减法，提升混音场景区分度"""
@@ -28,8 +39,7 @@ def _pre_denoise_audio(audio_data, sr=16000):
     audio = np.asarray(audio_data, dtype=np.float32).copy()
 
     # 高通滤波：去除 80Hz 以下低频噪声
-    sos = signal.butter(4, 80, btype='highpass', fs=sr, output='sos')
-    audio = signal.sosfiltfilt(sos, audio)
+    audio = signal.sosfiltfilt(_highpass_sos(sr), audio)
 
     # 简易谱减法
     noise_samples = min(int(sr * 0.2), len(audio) // 4)
