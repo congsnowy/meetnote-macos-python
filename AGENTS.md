@@ -34,6 +34,7 @@ Python 3.10–3.12；沙箱里跑 uv 要设 `UV_CACHE_DIR` 到工作区内（`~/
 | GIL 死锁防御 | `sd.InputStream` 用回调模式 + `queue.Queue`，禁止阻塞读 |
 | 模型加载时机 | 必须在 `QTimer.singleShot(100, window.load_model)`，在 `app.exec()` 之后，否则 Qt Metal 与 PyTorch 初始化冲突 |
 | 模型预热 | 启动后 `ModelLoader(QThread)` 后台逐个加载 fsmn-vad → SeACo → ct-punc → CAM++，主 ASR 就绪即可录音，其余继续后台加载 |
+| 模型按需加载 | 仅录音模式只加载 VAD；切到识别模式或开始识别时 `ModelRuntime.ensure_recognition_loaded()` 补齐 ASR/标点/声纹。标点默认 `ct-punc-c`（~300MB），`FUNASR_PUNC_MODEL` 可切回 `ct-punc` |
 | 关键词 | SeACo `hotword`（原生热词）为主 + `pinyin_utils` 拼音同音纠错兜底，持久化到 `config/config.json` |
 | 纪要提供商 | `minutes.PROVIDERS`：`ollama`（默认，本机）/ `opencode-go` / `custom`。OpenCode Go = `https://opencode.ai/zen/go/v1`，chat 必须带 `x-opencode-session` 头（缺了网关直接 400 MissingSessionID） |
 | 凭据来源 | `minutes.effective_api_key()`：配置 `llm.api_key` → 环境变量 `OPENCODE_API_KEY` / `OPENCODE_GO_API_KEY` → opencode CLI 的 `~/.local/share/opencode/auth.json`（`opencode-go.key`，可用 `OPENCODE_AUTH_FILE` 覆盖路径）。`key_source()` 给界面显示来源 |
@@ -105,7 +106,7 @@ bash scripts/build_app.sh
 
 ## 重要路径
 
-- `models/` — 模型缓存（`.gitignore`），首次运行自动下载（SeACo ~800MB + punc ~200MB + CAM++ ~27MB + VAD 小）
+- `models/` — 模型缓存（`.gitignore`），首次运行自动下载（SeACo ~950MB + punc ~300MB + CAM++ ~27MB + VAD 小）
 - `recordings/` — 录音与转写产物（`.gitignore`）：`.wav`、`.json`（段模型）、`.md`（可读稿件）、同名 `.txt`
 - `config/config.json` — 关键词/设备/模式/说话人命名/纪要模型（`llm.provider` + `base_url` + `model` + `api_key`，`.gitignore`）
 - `tests/` — 回归测试（`unittest`，假模型驱动）

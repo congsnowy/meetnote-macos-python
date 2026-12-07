@@ -38,7 +38,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/python run.py
 ```
 
-首次启动会从 ModelScope 自动下载模型（约 1.1GB）到 `models/` 目录，请保持网络通畅。所有模型在后台线程加载，主 ASR 就绪即可录音，其余模型继续后台加载；标点模型还没就绪时会以无标点模式录音并提示。
+首次启动会从 ModelScope 自动下载模型（约 1.3GB）到 `models/` 目录，请保持网络通畅。所有模型在后台线程加载，主 ASR 就绪即可录音，其余模型继续后台加载；标点模型还没就绪时会以无标点模式录音并提示。
 
 ## 使用说明
 
@@ -88,7 +88,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 |------|------|------|
 | fsmn-vad | 语音活动检测（流式切段） | ~10MB |
 | SeACo-Paraformer-large | 中文语音识别（离线大模型 + 热词） | ~800MB |
-| ct-punc | 标点恢复 | ~200MB |
+| ct-punc-c | 标点恢复（`FUNASR_PUNC_MODEL` 可切回 cn-en large） | ~300MB |
 | CAM++ (speech_campplus) | 声纹识别 | ~27MB |
 
 ## 测试

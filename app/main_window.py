@@ -105,7 +105,8 @@ class MainWindow(QMainWindow):
 
     def load_model(self):
         logger.info("=== 应用启动 ===")
-        self.models.load()
+        # 仅录音模式不需要识别模型；切到识别模式或开始识别时再补齐
+        self.models.load(needs_recognition=self.config.mode != "仅录音")
 
     def _on_model_progress_started(self):
         self.progress_bar.setVisible(True)
@@ -160,6 +161,8 @@ class MainWindow(QMainWindow):
 
     def _on_mode_changed(self, mode):
         self.config.set_mode(mode)
+        if mode != "仅录音":
+            self.models.ensure_recognition_loaded()
 
     # ================= 录音 =================
 
@@ -173,6 +176,8 @@ class MainWindow(QMainWindow):
 
         mode = self.mode_combo.currentText()
         need_asr = mode != "仅录音"
+        if need_asr:
+            self.models.ensure_recognition_loaded()
         if need_asr and (self.models.asr_model is None or self.models.vad_model is None):
             QMessageBox.warning(self, "提示", "模型尚未加载完成，请稍候")
             return
@@ -406,6 +411,7 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "识别失败", message)
 
     def _select_file(self):
+        self.models.ensure_recognition_loaded()
         if self.models.asr_model is None or self.models.vad_model is None:
             QMessageBox.warning(self, "提示", "模型尚未加载完成，请稍候")
             return

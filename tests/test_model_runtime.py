@@ -24,20 +24,31 @@ class _FakeLoader(QObject):
 
     instances = []
 
-    def __init__(self, model_dir, speaker_mgr=None, parent=None):
+    def __init__(self, model_dir, speaker_mgr=None, parent=None, stages=()):
         super().__init__(parent)
         self.model_dir = model_dir
         self.speaker_mgr = speaker_mgr
+        self.stages = tuple(stages)
         self.asr_name = "Fake-ASR"
         self.started = False
         self.cancelled = False
+        self._running = False
         _FakeLoader.instances.append(self)
 
     def start(self):
         self.started = True
+        self._running = True
 
     def cancel(self):
         self.cancelled = True
+        self._running = False
+
+    def isRunning(self):
+        return self._running
+
+    def finish(self):
+        self._running = False
+        self.finished.emit()
 
     def wait(self, timeout=None):
         return True
@@ -70,6 +81,7 @@ class ModelRuntimeTest(unittest.TestCase):
         self.runtime.load()
         loader = _FakeLoader.instances[-1]
         self.assertTrue(loader.started)
+        self.assertEqual(loader.stages, ("vad", "asr", "punc", "speaker"))
         self.assertIs(self.runtime.loader, loader)
         self.assertIsNotNone(self.runtime.speaker_mgr)
         self.assertEqual(self.runtime.speaker_mgr.display_names, {"Speaker0": "张三"})
@@ -102,11 +114,11 @@ class ModelRuntimeTest(unittest.TestCase):
         self.runtime.all_finished.connect(missing.append)
         self.runtime.load()
         loader = _FakeLoader.instances[-1]
-        loader.finished.emit()
+        loader.finish()
         self.assertEqual(missing, [["语音检测", "语音识别"]])
         loader.model_ready.emit("vad", object())
         loader.model_ready.emit("asr", object())
-        loader.finished.emit()
+        loader.finish()
         self.assertEqual(missing[-1], [])
 
     def test_failed_model_is_forwarded(self):
@@ -119,7 +131,29 @@ class ModelRuntimeTest(unittest.TestCase):
     def test_engine_name_falls_back_before_load(self):
         self.assertEqual(self.runtime.engine_name(), "FunASR SeACo-Paraformer")
         self.runtime.load()
+        _FakeLoader.instances[-1].model_ready.emit("asr", object())
         self.assertEqual(self.runtime.engine_name(), "FunASR Fake-ASR")
+
+    def test_recording_only_mode_loads_vad_only(self):
+        self.runtime.load(needs_recognition=False)
+        self.assertEqual(len(_FakeLoader.instances), 1)
+        self.assertEqual(_FakeLoader.instances[-1].stages, ("vad",))
+
+    def test_recognition_request_waits_for_running_loader(self):
+        self.runtime.load(needs_recognition=False)
+        first = _FakeLoader.instances[-1]
+        self.runtime.ensure_recognition_loaded()
+        self.assertEqual(len(_FakeLoader.instances), 1, "不能与当前 loader 并发加载")
+        first.finish()
+        second = _FakeLoader.instances[-1]
+        self.assertIsNot(second, first)
+        self.assertEqual(second.stages, ("asr", "punc", "speaker"))
+
+    def test_recognition_request_when_idle_starts_immediately(self):
+        self.runtime.load(needs_recognition=False)
+        _FakeLoader.instances[-1].finish()
+        self.runtime.ensure_recognition_loaded()
+        self.assertEqual(_FakeLoader.instances[-1].stages, ("asr", "punc", "speaker"))
 
     def test_shutdown_cancels_loader(self):
         self.runtime.load()
